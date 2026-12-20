@@ -50,6 +50,8 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css" />
   <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css" />
   <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+  <!-- Supabase JS Client -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <style>
     body {
       font-family: 'Inter', sans-serif;
@@ -491,8 +493,10 @@
         <span class="font-bold text-cream text-sm">YelpCamp</span>
         <span>&bull; Interactive Campground Discovery Platform</span>
       </div>
-      <div>
-        Sole Admin: <span class="text-tan-400 font-semibold">Ashutosh kumar</span> &bull; Exact Location Pinning &amp; Host Inquiries
+      <div class="flex items-center gap-2">
+        <span id="db-status-dot" class="inline-block w-2 h-2 rounded-full bg-sage-400"></span>
+        <span id="db-status-text">Connecting to Supabase...</span>
+        <span>&bull; Admin: <span class="text-tan-400 font-semibold">Ashutosh kumar</span></span>
       </div>
     </div>
   </footer>
@@ -672,12 +676,17 @@
     </button>
   </div>
 
-  <!-- Single Clean Application Script -->
+  <!-- Single Clean Application Script with Supabase Backend -->
   <script>
     /* =====================================================================
-       CONFIGURATION & CONSTANTS
+       SUPABASE & APP CONFIGURATION
        ===================================================================== */
+    const SUPABASE_URL = 'https://yvzamktiyqhumquqeyto.supabase.co';
+    const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_s_Fdik9wcLUU2x9FdpjrQA_gpVYPd3k';
+    const db = window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY) : null;
+
     const FALLBACK_IMG = 'https://placehold.co/800x500/1b4332/f8f9f7?text=YelpCamp';
+    const USER_SESSION_KEY = 'yelpcamp_current_user_id';
     const STORAGE_KEY = 'yelpcamp_maptiler_state_v6';
 
     const MAP_TILES = {
@@ -729,8 +738,8 @@
     const DEFAULT_STATE = {
       currentUserId: 'u-admin',
       users: [
-        { id: 'u-admin', username: 'Ashutosh kumar', email: 'ashutosh@yelpcamp.in', isAdmin: true },
-        { id: 'u-camper', username: 'Rohan Verma', email: 'rohan@campers.in', isAdmin: false },
+        { id: 'u-admin', username: 'Ashutosh kumar', email: 'ashutosh@yelpcamp.in', isAdmin: true, isHost: false },
+        { id: 'u-camper', username: 'Rohan Verma', email: 'rohan@campers.in', isAdmin: false, isHost: false },
       ],
       campgrounds: [
         {
@@ -873,60 +882,173 @@
     };
 
     /* =====================================================================
-       STATE & PERSISTENCE
+       STATE & SUPABASE SYNC
        ===================================================================== */
-    function loadState() {
+    function loadLocalFallback() {
       try {
-        localStorage.removeItem('yelpcamp_maptiler_state_v1');
-        localStorage.removeItem('yelpcamp_maptiler_state_v2');
-        localStorage.removeItem('yelpcamp_maptiler_state_v3');
-        localStorage.removeItem('yelpcamp_maptiler_state_v4');
-        localStorage.removeItem('yelpcamp_maptiler_state_v5');
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (Array.isArray(parsed.users)) {
-            parsed.users = parsed.users
-              .filter(u => !/shresth/i.test(u.username || '') && !/shresth/i.test(u.email || ''))
-              .map(u => ({
-                ...u,
-                isAdmin: u.id === 'u-admin' || (u.username || '').trim().toLowerCase() === 'ashutosh kumar',
-              }));
-            if (!parsed.users.some(u => u.id === 'u-admin')) {
-              parsed.users.unshift({
-                id: 'u-admin',
-                username: 'Ashutosh kumar',
-                email: 'ashutosh@yelpcamp.in',
-                isAdmin: true,
-              });
-            }
-          }
-          if (Array.isArray(parsed.campgrounds)) {
-            parsed.campgrounds = parsed.campgrounds.map(c => ({
-              ...c,
-              amenities: Array.isArray(c.amenities) ? c.amenities : ['Bonfire', 'Drinking Water'],
-            }));
-          }
-          if (!Array.isArray(parsed.hostRequests)) {
-            parsed.hostRequests = [];
-          }
+          if (!Array.isArray(parsed.hostRequests)) parsed.hostRequests = [];
           return parsed;
         }
-      } catch (err) {
-        /* Fallback to default state if storage is unavailable */
-      }
+      } catch (e) {}
       return JSON.parse(JSON.stringify(DEFAULT_STATE));
     }
+
+    const state = loadLocalFallback();
+    try {
+      const savedUserId = localStorage.getItem(USER_SESSION_KEY);
+      if (savedUserId) state.currentUserId = savedUserId;
+    } catch (e) {}
+
+    let dbConnected = false;
 
     function saveState() {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      } catch (err) {
-        /* Ignore quota errors in restricted frames */
+        if (state.currentUserId) {
+          localStorage.setItem(USER_SESSION_KEY, state.currentUserId);
+        } else {
+          localStorage.removeItem(USER_SESSION_KEY);
+        }
+      } catch (e) {}
+    }
+
+    function setDbStatus(connected, label) {
+      dbConnected = connected;
+      const dot = document.getElementById('db-status-dot');
+      const txt = document.getElementById('db-status-text');
+      if (dot) {
+        dot.className = `inline-block w-2 h-2 rounded-full ${connected ? 'bg-green-400' : 'bg-tan-400'}`;
+      }
+      if (txt) {
+        txt.textContent = label;
       }
     }
 
-    const state = loadState();
+    function toDbCamp(c) {
+      return {
+        id: c.id,
+        title: c.title,
+        location: c.location,
+        price: Number(c.price),
+        total_slots: Number(c.totalSlots),
+        available_slots: Number(c.availableSlots),
+        host_name: c.hostName,
+        host_email: c.hostEmail,
+        owner_id: c.ownerId,
+        lat: Number(c.lat),
+        lng: Number(c.lng),
+        image: c.image || FALLBACK_IMG,
+        description: c.description || '',
+        amenities: Array.isArray(c.amenities) ? c.amenities : [],
+        created_at: Number(c.createdAt) || Date.now(),
+      };
+    }
+
+    function fromDbCamp(row) {
+      return {
+        id: row.id,
+        title: row.title,
+        location: row.location,
+        price: Number(row.price),
+        totalSlots: Number(row.total_slots),
+        availableSlots: Number(row.available_slots),
+        hostName: row.host_name,
+        hostEmail: row.host_email,
+        ownerId: row.owner_id,
+        lat: Number(row.lat),
+        lng: Number(row.lng),
+        image: row.image || FALLBACK_IMG,
+        description: row.description || '',
+        amenities: Array.isArray(row.amenities) ? row.amenities : [],
+        createdAt: Number(row.created_at) || Date.now(),
+      };
+    }
+
+    async function syncFromSupabase(silent = true) {
+      if (!db) {
+        setDbStatus(false, 'Local mode (Supabase SDK not loaded)');
+        return;
+      }
+      try {
+        const [usersRes, campsRes, reviewsRes, inqRes, hostRes] = await Promise.all([
+          db.from('users').select('*'),
+          db.from('campgrounds').select('*').order('created_at', { ascending: false }),
+          db.from('reviews').select('*').order('created_at', { ascending: false }),
+          db.from('inquiries').select('*').order('created_at', { ascending: false }),
+          db.from('host_requests').select('*').order('created_at', { ascending: false }),
+        ]);
+
+        const firstErr = usersRes.error || campsRes.error || reviewsRes.error || inqRes.error || hostRes.error;
+        if (firstErr) {
+          setDbStatus(false, 'Supabase tables missing — using local mode');
+          if (!silent) showToast('Supabase error: ' + firstErr.message, 'error');
+          return;
+        }
+
+        // Seed default users if empty
+        if (usersRes.data.length === 0) {
+          await db.from('users').insert(DEFAULT_STATE.users.map(u => ({
+            id: u.id, username: u.username, email: u.email, is_admin: u.isAdmin, is_host: Boolean(u.isHost),
+          })));
+          state.users = JSON.parse(JSON.stringify(DEFAULT_STATE.users));
+        } else {
+          state.users = usersRes.data.map(u => ({
+            id: u.id,
+            username: u.username,
+            email: u.email,
+            isAdmin: Boolean(u.is_admin) || (u.username || '').trim().toLowerCase() === 'ashutosh kumar',
+            isHost: Boolean(u.is_host),
+          }));
+        }
+
+        // Seed default campgrounds if empty
+        if (campsRes.data.length === 0) {
+          await db.from('campgrounds').insert(DEFAULT_STATE.campgrounds.map(toDbCamp));
+          state.campgrounds = JSON.parse(JSON.stringify(DEFAULT_STATE.campgrounds));
+          if (reviewsRes.data.length === 0) {
+            await db.from('reviews').insert(DEFAULT_STATE.reviews.map(r => ({
+              id: r.id, camp_id: r.campId, user_id: r.userId, rating: r.rating, comment: r.comment, created_at: r.createdAt,
+            })));
+            state.reviews = JSON.parse(JSON.stringify(DEFAULT_STATE.reviews));
+          }
+          if (inqRes.data.length === 0) {
+            await db.from('inquiries').insert(DEFAULT_STATE.inquiries.map(i => ({
+              id: i.id, camp_id: i.campId, name: i.name, email: i.email, phone: i.phone,
+              check_in: i.checkIn, check_out: i.checkOut, guests: i.guests, message: i.message,
+              status: i.status, created_at: i.createdAt,
+            })));
+            state.inquiries = JSON.parse(JSON.stringify(DEFAULT_STATE.inquiries));
+          }
+        } else {
+          state.campgrounds = campsRes.data.map(fromDbCamp);
+          state.reviews = reviewsRes.data.map(r => ({
+            id: r.id, campId: r.camp_id, userId: r.user_id, rating: Number(r.rating), comment: r.comment, createdAt: Number(r.created_at),
+          }));
+          state.inquiries = inqRes.data.map(i => ({
+            id: i.id, campId: i.camp_id, name: i.name, email: i.email, phone: i.phone,
+            checkIn: i.check_in, checkOut: i.check_out, guests: Number(i.guests), message: i.message,
+            status: i.status, createdAt: Number(i.created_at),
+          }));
+        }
+
+        state.hostRequests = hostRes.data.map(r => ({
+          id: r.id, userId: r.user_id, username: r.username, email: r.email,
+          siteName: r.site_name, location: r.location, phone: r.phone,
+          note: r.note, status: r.status, createdAt: Number(r.created_at),
+        }));
+
+        saveState();
+        setDbStatus(true, 'Live Sync: Supabase connected');
+        renderUserSession();
+        refreshCurrentView();
+      } catch (err) {
+        setDbStatus(false, 'Offline — using local mode');
+      }
+    }
+
     let currentView = 'home';
     let selectedCampId = null;
     let adminTab = 'campgrounds';
@@ -1089,34 +1211,22 @@
 
       navAdd.classList.toggle('hidden', !canAddFlag);
       mobileAdd.classList.toggle('hidden', !canAddFlag);
-      if (navHostReq) {
-        navHostReq.classList.toggle('hidden', !showHostReqBtn);
-      }
-      if (mobileHostReq) {
-        mobileHostReq.classList.toggle('hidden', !showHostReqBtn);
-      }
+      if (navHostReq) navHostReq.classList.toggle('hidden', !showHostReqBtn);
+      if (mobileHostReq) mobileHostReq.classList.toggle('hidden', !showHostReqBtn);
       if (navMyReq) {
         navMyReq.classList.toggle('hidden', !showMyReqBtn);
         navMyReq.classList.toggle('inline-flex', showMyReqBtn);
       }
-      if (mobileMyReq) {
-        mobileMyReq.classList.toggle('hidden', !showMyReqBtn);
-      }
+      if (mobileMyReq) mobileMyReq.classList.toggle('hidden', !showMyReqBtn);
       if (myReqBadge && showMyReqBtn) {
         const { updatesCount } = getUserRequestsSummary(user);
-        if (updatesCount > 0) {
-          myReqBadge.textContent = updatesCount;
-          myReqBadge.classList.remove('hidden');
-        } else {
-          myReqBadge.classList.add('hidden');
-        }
+        myReqBadge.textContent = updatesCount;
+        myReqBadge.classList.toggle('hidden', updatesCount === 0);
       }
       navAdmin.classList.toggle('hidden', !adminFlag);
       navAdmin.classList.toggle('inline-flex', adminFlag);
       mobileAdmin.classList.toggle('hidden', !adminFlag);
-      if (homeAddBtn) {
-        homeAddBtn.classList.toggle('hidden', !canAddFlag);
-      }
+      if (homeAddBtn) homeAddBtn.classList.toggle('hidden', !canAddFlag);
       if (exploreAddBtn) {
         exploreAddBtn.classList.toggle('hidden', !canAddFlag);
         exploreAddBtn.classList.toggle('inline-flex', canAddFlag);
@@ -1154,7 +1264,8 @@
       }
     }
 
-    function openAccountModal() {
+    async function openAccountModal() {
+      if (dbConnected) await syncFromSupabase(true);
       const list = document.getElementById('account-list-container');
       list.innerHTML = state.users.map(u => {
         const active = state.currentUserId === u.id;
@@ -1184,7 +1295,7 @@
       document.getElementById('mobile-menu').classList.toggle('hidden');
     }
 
-    function loginAsUser(id) {
+    async function loginAsUser(id) {
       state.currentUserId = id;
       saveState();
       closeAccountModal();
@@ -1215,13 +1326,11 @@
       }
     }
 
-    function handleRegisterUser(e) {
+    async function handleRegisterUser(e) {
       e.preventDefault();
       const username = document.getElementById('reg-username').value.trim();
       const email = document.getElementById('reg-email').value.trim();
-      if (!username || !email) {
-        return;
-      }
+      if (!username || !email) return;
       if (state.users.some(u => u.email.toLowerCase() === email.toLowerCase())) {
         showToast('An account with that email already exists.', 'error');
         return;
@@ -1232,7 +1341,21 @@
         username,
         email,
         isAdmin: isSoleAdmin,
+        isHost: false,
       };
+      if (db && dbConnected) {
+        const { error } = await db.from('users').insert({
+          id: newUser.id,
+          username: newUser.username,
+          email: newUser.email,
+          is_admin: newUser.isAdmin,
+          is_host: false,
+        });
+        if (error) {
+          showToast('Could not save user to Supabase: ' + error.message, 'error');
+          return;
+        }
+      }
       state.users.push(newUser);
       state.currentUserId = newUser.id;
       saveState();
@@ -1244,27 +1367,18 @@
     }
 
     function refreshCurrentView() {
-      if (currentView === 'home') {
-        renderHome();
-      } else if (currentView === 'explore') {
-        renderExplore();
-      } else if (currentView === 'detail' && selectedCampId) {
-        renderDetail(selectedCampId);
-      } else if (currentView === 'admin') {
-        renderAdmin();
-      }
+      if (currentView === 'home') renderHome();
+      else if (currentView === 'explore') renderExplore();
+      else if (currentView === 'detail' && selectedCampId) renderDetail(selectedCampId);
+      else if (currentView === 'admin') renderAdmin();
     }
 
     function navigateTo(view, campId = null) {
       currentView = view;
-      if (campId !== null) {
-        selectedCampId = campId;
-      }
+      if (campId !== null) selectedCampId = campId;
       document.querySelectorAll('.view-section').forEach(sec => sec.classList.add('hidden'));
       const target = document.getElementById(`view-${view}`);
-      if (target) {
-        target.classList.remove('hidden');
-      }
+      if (target) target.classList.remove('hidden');
       document.querySelectorAll('.nav-link').forEach(btn => {
         const active = btn.dataset.nav === view;
         btn.classList.toggle('bg-forest-700', active);
@@ -1272,21 +1386,17 @@
       });
       window.scrollTo({ top: 0, behavior: 'smooth' });
 
-      if (view === 'home') {
-        renderHome();
-      } else if (view === 'explore') {
+      if (view === 'home') renderHome();
+      else if (view === 'explore') {
         renderExplore();
-        setTimeout(() => {
-          if (exploreMap) {
-            exploreMap.invalidateSize();
-          }
-        }, 120);
+        setTimeout(() => { if (exploreMap) exploreMap.invalidateSize(); }, 120);
       } else if (view === 'add') {
         setTimeout(() => initMiniMap(), 120);
       } else if (view === 'detail' && selectedCampId) {
         renderDetail(selectedCampId);
       } else if (view === 'admin') {
-        renderAdmin();
+        if (dbConnected) syncFromSupabase(true).then(() => renderAdmin());
+        else renderAdmin();
       }
     }
 
@@ -1294,9 +1404,7 @@
       e.preventDefault();
       const q = document.getElementById('hero-search-input').value.trim();
       const filterInput = document.getElementById('filter-search');
-      if (filterInput) {
-        filterInput.value = q;
-      }
+      if (filterInput) filterInput.value = q;
       navigateTo('explore');
     }
 
@@ -1305,9 +1413,7 @@
        ===================================================================== */
     function buildAmenityBadgesHtml(amenities, maxVisible = 3) {
       const list = Array.isArray(amenities) ? amenities : [];
-      if (!list.length) {
-        return '';
-      }
+      if (!list.length) return '';
       const shown = list.slice(0, maxVisible);
       const extra = list.length - shown.length;
       return `
@@ -1370,7 +1476,6 @@
           </button>
         `;
       }).join('');
-
       if (selectedAmenities.length > 0) {
         countBadge.textContent = `${selectedAmenities.length} selected`;
         countBadge.classList.remove('hidden');
@@ -1380,11 +1485,8 @@
     }
 
     function toggleAmenityFilter(amenityId) {
-      if (selectedAmenities.includes(amenityId)) {
-        selectedAmenities = selectedAmenities.filter(a => a !== amenityId);
-      } else {
-        selectedAmenities.push(amenityId);
-      }
+      if (selectedAmenities.includes(amenityId)) selectedAmenities = selectedAmenities.filter(a => a !== amenityId);
+      else selectedAmenities.push(amenityId);
       renderExplore();
     }
 
@@ -1395,31 +1497,19 @@
       const sort = document.getElementById('filter-sort')?.value || 'newest';
 
       const list = state.campgrounds.filter(c => {
-        if (search && !c.title.toLowerCase().includes(search) && !c.location.toLowerCase().includes(search)) {
-          return false;
-        }
-        if (minP !== '' && c.price < Number(minP)) {
-          return false;
-        }
-        if (maxP !== '' && c.price > Number(maxP)) {
-          return false;
-        }
+        if (search && !c.title.toLowerCase().includes(search) && !c.location.toLowerCase().includes(search)) return false;
+        if (minP !== '' && c.price < Number(minP)) return false;
+        if (maxP !== '' && c.price > Number(maxP)) return false;
         if (selectedAmenities.length > 0) {
           const campAm = Array.isArray(c.amenities) ? c.amenities : [];
-          if (!selectedAmenities.every(a => campAm.includes(a))) {
-            return false;
-          }
+          if (!selectedAmenities.every(a => campAm.includes(a))) return false;
         }
         return true;
       });
 
-      if (sort === 'newest') {
-        list.sort((a, b) => b.createdAt - a.createdAt);
-      } else if (sort === 'price-asc') {
-        list.sort((a, b) => a.price - b.price);
-      } else if (sort === 'price-desc') {
-        list.sort((a, b) => b.price - a.price);
-      }
+      if (sort === 'newest') list.sort((a, b) => b.createdAt - a.createdAt);
+      else if (sort === 'price-asc') list.sort((a, b) => a.price - b.price);
+      else if (sort === 'price-desc') list.sort((a, b) => b.price - a.price);
       return list;
     }
 
@@ -1433,14 +1523,9 @@
     }
 
     function initOrUpdateExploreMap(list) {
-      if (!window.L) {
-        return;
-      }
+      if (!window.L) return;
       if (!exploreMap) {
-        exploreMap = L.map('cluster-map', {
-          center: [23.5, 78.5],
-          zoom: 5,
-        });
+        exploreMap = L.map('cluster-map', { center: [23.5, 78.5], zoom: 5 });
         exploreTileLayer = createTileLayerWithFallback(exploreMapStyle).addTo(exploreMap);
         exploreClusterGroup = L.markerClusterGroup({
           iconCreateFunction: createClusterBubbleIcon,
@@ -1452,9 +1537,7 @@
 
       exploreClusterGroup.clearLayers();
       list.forEach(c => {
-        const marker = L.marker([Number(c.lat), Number(c.lng)], {
-          icon: createCampPinIcon(),
-        });
+        const marker = L.marker([Number(c.lat), Number(c.lng)], { icon: createCampPinIcon() });
         const popupHtml = `
           <div style="width:220px;font-family:Inter,sans-serif;">
             <img src="${escapeHtml(c.image || FALLBACK_IMG)}" onerror="this.src='${FALLBACK_IMG}'" style="width:100%;height:105px;object-fit:cover;display:block;" />
@@ -1483,9 +1566,7 @@
         btn.classList.toggle('text-sage-200', !active);
       });
       if (exploreMap) {
-        if (exploreTileLayer) {
-          exploreMap.removeLayer(exploreTileLayer);
-        }
+        if (exploreTileLayer) exploreMap.removeLayer(exploreTileLayer);
         exploreTileLayer = createTileLayerWithFallback(styleName).addTo(exploreMap);
       }
     }
@@ -1530,9 +1611,7 @@
 
       if (editId) {
         const c = state.campgrounds.find(x => x.id === editId);
-        if (!c) {
-          return;
-        }
+        if (!c) return;
         const user = getCurrentUser();
         if (!user || (!user.isAdmin && user.id !== c.ownerId)) {
           showToast('Only Admin Ashutosh kumar or the owner can edit this campground.', 'error');
@@ -1564,22 +1643,13 @@
     }
 
     function initMiniMap() {
-      if (!window.L) {
-        return;
-      }
+      if (!window.L) return;
       const lat = parseFloat(document.getElementById('camp-lat').value) || 30.1033;
       const lng = parseFloat(document.getElementById('camp-lng').value) || 78.2948;
-
       if (!miniMap) {
-        miniMap = L.map('mini-preview-map', {
-          center: [lat, lng],
-          zoom: 9,
-        });
+        miniMap = L.map('mini-preview-map', { center: [lat, lng], zoom: 9 });
         miniTileLayer = createTileLayerWithFallback('STREETS').addTo(miniMap);
-        miniMarker = L.marker([lat, lng], {
-          draggable: true,
-          icon: createCampPinIcon(),
-        }).addTo(miniMap);
+        miniMarker = L.marker([lat, lng], { draggable: true, icon: createCampPinIcon() }).addTo(miniMap);
         miniMarker.on('dragend', () => {
           const p = miniMarker.getLatLng();
           document.getElementById('camp-lat').value = p.lat.toFixed(5);
@@ -1609,28 +1679,19 @@
         showToast('Please enter a location first.', 'warning');
         return;
       }
-
       btn.textContent = 'Locating...';
       btn.disabled = true;
       status.textContent = 'Searching location coordinates...';
       let found = null;
-
       try {
         const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`);
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data) && data.length > 0) {
-            found = {
-              lat: parseFloat(data[0].lat),
-              lng: parseFloat(data[0].lon),
-              label: data[0].display_name || query,
-            };
+            found = { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon), label: data[0].display_name || query };
           }
         }
-      } catch (err) {
-        /* Fallback to local Indian city lookup */
-      }
-
+      } catch (err) {}
       if (!found) {
         const lower = query.toLowerCase();
         for (const [city, coords] of Object.entries(CITY_COORDS)) {
@@ -1640,7 +1701,6 @@
           }
         }
       }
-
       if (found) {
         document.getElementById('camp-lat').value = found.lat.toFixed(5);
         document.getElementById('camp-lng').value = found.lng.toFixed(5);
@@ -1651,22 +1711,19 @@
         status.textContent = 'Could not locate automatically. Please drag the pin manually.';
         showToast('Location not found. Drag the marker to set coordinates.', 'warning');
       }
-
       btn.textContent = 'Locate on Map';
       btn.disabled = false;
     }
 
-    function handleCampgroundSubmit(e) {
+    async function handleCampgroundSubmit(e) {
       e.preventDefault();
       const banner = document.getElementById('form-validation-banner');
       const editId = document.getElementById('camp-edit-id').value;
       if (!editId && !canAddCampground()) {
         banner.textContent = 'Access denied: Only Verified Hosts or Admin Ashutosh kumar can add campgrounds.';
         banner.classList.remove('hidden');
-        showToast('Only Verified Hosts or Admin Ashutosh kumar can add campgrounds.', 'error');
         return;
       }
-
       const totalSlots = parseInt(document.getElementById('camp-total-slots').value, 10);
       const availSlots = parseInt(document.getElementById('camp-avail-slots').value, 10);
       if (availSlots > totalSlots) {
@@ -1675,7 +1732,6 @@
         return;
       }
       banner.classList.add('hidden');
-
       const amenities = Array.from(document.querySelectorAll('input[name="camp-amenity"]:checked')).map(el => el.value);
       const payload = {
         title: document.getElementById('camp-title').value.trim(),
@@ -1695,27 +1751,42 @@
       if (editId) {
         const idx = state.campgrounds.findIndex(x => x.id === editId);
         if (idx !== -1) {
-          state.campgrounds[idx] = { ...state.campgrounds[idx], ...payload };
+          const updated = { ...state.campgrounds[idx], ...payload };
+          if (db && dbConnected) {
+            const { error } = await db.from('campgrounds').update(toDbCamp(updated)).eq('id', editId);
+            if (error) {
+              showToast('Supabase update failed: ' + error.message, 'error');
+              return;
+            }
+          }
+          state.campgrounds[idx] = updated;
         }
         saveState();
         showToast('Campground updated!');
         navigateTo('detail', editId);
       } else {
-        const newId = 'c' + Date.now();
-        state.campgrounds.unshift({
-          id: newId,
+        const newCamp = {
+          id: 'c' + Date.now(),
           ...payload,
           ownerId: getCurrentUser()?.id || 'u-admin',
           createdAt: Date.now(),
-        });
+        };
+        if (db && dbConnected) {
+          const { error } = await db.from('campgrounds').insert(toDbCamp(newCamp));
+          if (error) {
+            showToast('Supabase save failed: ' + error.message, 'error');
+            return;
+          }
+        }
+        state.campgrounds.unshift(newCamp);
         saveState();
-        showToast('Campground created and plotted on the map!');
-        navigateTo('detail', newId);
+        showToast('Campground created and synced live!');
+        navigateTo('detail', newCamp.id);
       }
     }
 
     /* =====================================================================
-       HOST ACCESS REQUESTS (CAMPER -> VERIFIED HOST) & MY REQUESTS MODAL
+       HOST ACCESS REQUESTS & MY REQUESTS MODAL
        ===================================================================== */
     function openHostRequestModal() {
       const user = getCurrentUser();
@@ -1741,12 +1812,13 @@
       document.getElementById('host-request-modal').classList.add('hidden');
     }
 
-    function openMyRequestsModal() {
+    async function openMyRequestsModal() {
       const user = getCurrentUser();
       if (!user) {
         openAccountModal();
         return;
       }
+      if (dbConnected) await syncFromSupabase(true);
       const { hostReqs, inqs } = getUserRequestsSummary(user);
       const badgeCls = status => (status === 'Approved' || status === 'Confirmed')
         ? 'bg-forest-100 text-forest-800 border border-sage-200'
@@ -1798,16 +1870,11 @@
       document.getElementById('my-requests-modal').classList.add('hidden');
     }
 
-    function handleHostRequestSubmit(e) {
+    async function handleHostRequestSubmit(e) {
       e.preventDefault();
       const user = getCurrentUser();
-      if (!user) {
-        return;
-      }
-      if (!Array.isArray(state.hostRequests)) {
-        state.hostRequests = [];
-      }
-      state.hostRequests.unshift({
+      if (!user) return;
+      const req = {
         id: 'hr-' + Date.now(),
         userId: user.id,
         username: user.username,
@@ -1818,7 +1885,20 @@
         note: document.getElementById('hr-note').value.trim(),
         status: 'Pending',
         createdAt: Date.now(),
-      });
+      };
+      if (db && dbConnected) {
+        const { error } = await db.from('host_requests').insert({
+          id: req.id, user_id: req.userId, username: req.username, email: req.email,
+          site_name: req.siteName, location: req.location, phone: req.phone,
+          note: req.note, status: req.status, created_at: req.createdAt,
+        });
+        if (error) {
+          showToast('Could not submit request: ' + error.message, 'error');
+          return;
+        }
+      }
+      if (!Array.isArray(state.hostRequests)) state.hostRequests = [];
+      state.hostRequests.unshift(req);
       saveState();
       e.target.reset();
       closeHostRequestModal();
@@ -1826,26 +1906,35 @@
       showToast('Host request sent! Admin Ashutosh kumar will review it shortly.');
     }
 
-    function approveHostRequest(reqId) {
+    async function approveHostRequest(reqId) {
       const req = (state.hostRequests || []).find(r => r.id === reqId);
-      if (!req) {
-        return;
+      if (!req) return;
+      if (db && dbConnected) {
+        const { error: e1 } = await db.from('host_requests').update({ status: 'Approved' }).eq('id', reqId);
+        const { error: e2 } = await db.from('users').update({ is_host: true }).eq('id', req.userId);
+        if (e1 || e2) {
+          showToast('Supabase update failed: ' + (e1?.message || e2?.message), 'error');
+          return;
+        }
       }
       req.status = 'Approved';
       const user = state.users.find(u => u.id === req.userId);
-      if (user) {
-        user.isHost = true;
-      }
+      if (user) user.isHost = true;
       saveState();
       renderUserSession();
       renderAdmin();
       showToast(`${req.username} is now a Verified Host and can add campgrounds!`);
     }
 
-    function rejectHostRequest(reqId) {
+    async function rejectHostRequest(reqId) {
       const req = (state.hostRequests || []).find(r => r.id === reqId);
-      if (!req) {
-        return;
+      if (!req) return;
+      if (db && dbConnected) {
+        const { error } = await db.from('host_requests').update({ status: 'Rejected' }).eq('id', reqId);
+        if (error) {
+          showToast('Supabase update failed: ' + error.message, 'error');
+          return;
+        }
       }
       req.status = 'Rejected';
       saveState();
@@ -1866,21 +1955,15 @@
         btn.classList.toggle('text-sage-200', !active);
       });
       if (detailMap) {
-        if (detailTileLayer) {
-          detailMap.removeLayer(detailTileLayer);
-        }
+        if (detailTileLayer) detailMap.removeLayer(detailTileLayer);
         detailTileLayer = createTileLayerWithFallback(styleName).addTo(detailMap);
       }
     }
 
     function initDetailMap(c) {
-      if (!window.L) {
-        return;
-      }
+      if (!window.L) return;
       const el = document.getElementById('detail-map');
-      if (!el) {
-        return;
-      }
+      if (!el) return;
       if (detailMap) {
         detailMap.remove();
         detailMap = null;
@@ -1888,10 +1971,7 @@
       }
       const lat = Number(c.lat);
       const lng = Number(c.lng);
-      detailMap = L.map('detail-map', {
-        center: [lat, lng],
-        zoom: 12,
-      });
+      detailMap = L.map('detail-map', { center: [lat, lng], zoom: 12 });
       detailTileLayer = createTileLayerWithFallback(detailMapStyle).addTo(detailMap);
       L.marker([lat, lng], { icon: createCampPinIcon() })
         .addTo(detailMap)
@@ -1901,9 +1981,7 @@
 
     function openInquiryModal(campId) {
       const c = state.campgrounds.find(x => x.id === campId);
-      if (!c) {
-        return;
-      }
+      if (!c) return;
       const user = getCurrentUser();
       document.getElementById('inq-camp-id').value = c.id;
       document.getElementById('inq-modal-camp-name').textContent = `${c.title} • ${c.availableSlots} slot(s) currently open`;
@@ -1918,15 +1996,13 @@
       document.getElementById('inquiry-modal').classList.add('hidden');
     }
 
-    function handleInquirySubmit(e) {
+    async function handleInquirySubmit(e) {
       e.preventDefault();
       const campId = document.getElementById('inq-camp-id').value;
       const c = state.campgrounds.find(x => x.id === campId);
-      if (!c) {
-        return;
-      }
+      if (!c) return;
       const guests = parseInt(document.getElementById('inq-guests').value, 10) || 1;
-      state.inquiries.unshift({
+      const inq = {
         id: 'inq-' + Date.now(),
         campId,
         name: document.getElementById('inq-name').value.trim(),
@@ -1938,14 +2014,26 @@
         message: document.getElementById('inq-msg').value.trim(),
         status: 'Pending',
         createdAt: Date.now(),
-      });
+      };
+      if (db && dbConnected) {
+        const { error } = await db.from('inquiries').insert({
+          id: inq.id, camp_id: inq.campId, name: inq.name, email: inq.email, phone: inq.phone,
+          check_in: inq.checkIn, check_out: inq.checkOut, guests: inq.guests, message: inq.message,
+          status: inq.status, created_at: inq.createdAt,
+        });
+        if (error) {
+          showToast('Could not send inquiry: ' + error.message, 'error');
+          return;
+        }
+      }
+      state.inquiries.unshift(inq);
       saveState();
       closeInquiryModal();
       renderUserSession();
       showToast(`Inquiry sent to ${c.hostName} for ${guests} guest(s)! Track it in "My Requests".`);
     }
 
-    function handleReviewSubmit(e, campId) {
+    async function handleReviewSubmit(e, campId) {
       e.preventDefault();
       const user = getCurrentUser();
       const errBanner = document.getElementById('review-error-banner');
@@ -1960,22 +2048,22 @@
           errBanner.textContent = 'You have already reviewed this campground. Only one review per user per camp is allowed.';
           errBanner.classList.remove('hidden');
         }
-        showToast('Duplicate review blocked (one review per user per camp).', 'error');
         return;
       }
       const rating = parseInt(document.getElementById('rev-rating').value, 10);
       const comment = document.getElementById('rev-comment').value.trim();
-      if (!comment) {
-        return;
+      if (!comment) return;
+      const rev = { id: 'r-' + Date.now(), campId, userId: user.id, rating, comment, createdAt: Date.now() };
+      if (db && dbConnected) {
+        const { error } = await db.from('reviews').insert({
+          id: rev.id, camp_id: rev.campId, user_id: rev.userId, rating: rev.rating, comment: rev.comment, created_at: rev.createdAt,
+        });
+        if (error) {
+          showToast('Could not post review: ' + error.message, 'error');
+          return;
+        }
       }
-      state.reviews.unshift({
-        id: 'r-' + Date.now(),
-        campId,
-        userId: user.id,
-        rating,
-        comment,
-        createdAt: Date.now(),
-      });
+      state.reviews.unshift(rev);
       saveState();
       showToast('Review posted! Thank you for your feedback.');
       renderDetail(campId);
@@ -2003,9 +2091,7 @@
 
       container.innerHTML = `
         <button onclick="navigateTo('explore')" class="text-sm font-medium text-forest-700 hover:text-forest-800 mb-4 inline-flex items-center gap-1">&larr; Back to Explore</button>
-
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <!-- Left Column: Details, Amenities & Reviews -->
           <div class="lg:col-span-2 space-y-6">
             <div class="bg-white rounded-2xl shadow-sm border border-sage-200 overflow-hidden">
               <div class="relative h-72 sm:h-96 bg-forest-800">
@@ -2030,9 +2116,7 @@
                     <div class="text-xs text-forest-700">per night</div>
                   </div>
                 </div>
-
                 <p class="text-sm text-forest-800 leading-relaxed mb-5">${escapeHtml(c.description)}</p>
-
                 <div class="pt-4 border-t border-sage-100">
                   <h2 class="text-xs font-bold uppercase tracking-wider text-forest-700 mb-3">Amenities &amp; Facilities</h2>
                   <div class="flex flex-wrap gap-2">
@@ -2041,7 +2125,6 @@
                       : '<span class="text-xs text-forest-700/70">No amenities listed yet.</span>'}
                   </div>
                 </div>
-
                 ${canManage ? `
                   <div class="flex flex-wrap gap-3 mt-6 pt-4 border-t border-sage-100">
                     <button onclick="openAddCampground('${escapeHtml(c.id)}')" class="px-4 py-2 rounded-xl bg-forest-800 hover:bg-forest-700 text-cream text-xs font-bold">Edit Campground</button>
@@ -2051,13 +2134,11 @@
               </div>
             </div>
 
-            <!-- Reviews Section -->
             <div class="bg-white rounded-2xl shadow-sm border border-sage-200 p-6 space-y-5">
               <div class="flex items-center justify-between">
                 <h2 class="text-xl font-bold text-forest-900">Camper Reviews</h2>
                 <span class="text-xs font-semibold text-forest-700">${campReviews.length} total</span>
               </div>
-
               <form onsubmit="handleReviewSubmit(event, '${escapeHtml(c.id)}')" class="p-4 rounded-xl bg-cream border border-sage-200 space-y-3">
                 <div id="review-error-banner" class="hidden p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-semibold"></div>
                 ${hasReviewed ? '<p class="text-xs text-tan-600 font-semibold">You have already posted a review for this campground (1 review per user rule).</p>' : ''}
@@ -2079,7 +2160,6 @@
                 </div>
                 <button type="submit" class="px-5 py-2 rounded-xl bg-forest-800 hover:bg-forest-700 text-cream text-xs font-bold">Post Review</button>
               </form>
-
               <div class="divide-y divide-sage-100">
                 ${campReviews.length
                   ? campReviews.map(r => {
@@ -2103,7 +2183,6 @@
             </div>
           </div>
 
-          <!-- Right Column: Host Contact & Exact Location Map -->
           <div class="space-y-6">
             <div class="bg-white rounded-2xl shadow-sm border border-sage-200 p-5 space-y-4">
               <div class="flex items-center gap-3">
@@ -2144,7 +2223,6 @@
           </div>
         </div>
       `;
-
       setTimeout(() => initDetailMap(c), 80);
     }
 
@@ -2155,10 +2233,8 @@
       document.getElementById('delete-modal-title').textContent = title;
       document.getElementById('delete-modal-text').textContent = text;
       pendingDeleteCallback = onConfirm;
-      document.getElementById('delete-modal-confirm-btn').onclick = () => {
-        if (pendingDeleteCallback) {
-          pendingDeleteCallback();
-        }
+      document.getElementById('delete-modal-confirm-btn').onclick = async () => {
+        if (pendingDeleteCallback) await pendingDeleteCallback();
         closeDeleteModal();
       };
       document.getElementById('delete-modal').classList.remove('hidden');
@@ -2171,23 +2247,34 @@
 
     function confirmDeleteCampground(id) {
       const c = state.campgrounds.find(x => x.id === id);
-      openDeleteModal('Delete Campground', `Delete "${c ? c.title : 'this campground'}" permanently?`, () => {
+      openDeleteModal('Delete Campground', `Delete "${c ? c.title : 'this campground'}" permanently?`, async () => {
+        if (db && dbConnected) {
+          const { error } = await db.from('campgrounds').delete().eq('id', id);
+          if (error) {
+            showToast('Supabase delete failed: ' + error.message, 'error');
+            return;
+          }
+        }
         state.campgrounds = state.campgrounds.filter(x => x.id !== id);
         state.reviews = state.reviews.filter(r => r.campId !== id);
         state.inquiries = state.inquiries.filter(i => i.campId !== id);
         saveState();
         renderUserSession();
         showToast('Campground deleted.');
-        if (currentView === 'admin') {
-          renderAdmin();
-        } else {
-          navigateTo('explore');
-        }
+        if (currentView === 'admin') renderAdmin();
+        else navigateTo('explore');
       });
     }
 
     function confirmDeleteReview(revId, campId) {
-      openDeleteModal('Delete Review', 'Remove this review?', () => {
+      openDeleteModal('Delete Review', 'Remove this review?', async () => {
+        if (db && dbConnected) {
+          const { error } = await db.from('reviews').delete().eq('id', revId);
+          if (error) {
+            showToast('Supabase delete failed: ' + error.message, 'error');
+            return;
+          }
+        }
         state.reviews = state.reviews.filter(r => r.id !== revId);
         saveState();
         showToast('Review deleted.');
@@ -2222,7 +2309,10 @@
             </div>
             <p class="text-sm text-forest-700/75 mt-1">Manage campgrounds, live slots, inquiries, and registered users.</p>
           </div>
-          <button onclick="openAddCampground()" class="px-5 py-2.5 rounded-xl bg-forest-800 hover:bg-forest-700 text-cream font-semibold text-xs shadow">+ Add Campground</button>
+          <div class="flex items-center gap-2">
+            <button onclick="syncFromSupabase(false)" class="px-4 py-2.5 rounded-xl border border-sage-200 bg-white hover:bg-sage-100 text-forest-800 font-semibold text-xs">Refresh Live Data</button>
+            <button onclick="openAddCampground()" class="px-5 py-2.5 rounded-xl bg-forest-800 hover:bg-forest-700 text-cream font-semibold text-xs shadow">+ Add Campground</button>
+          </div>
         </div>
 
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
@@ -2276,11 +2366,7 @@
           : `<div class="divide-y divide-sage-100">
               ${list.map(inq => {
                 const c = state.campgrounds.find(x => x.id === inq.campId);
-                const statusCls = inq.status === 'Confirmed'
-                  ? 'bg-forest-100 text-forest-800'
-                  : inq.status === 'Rejected'
-                    ? 'bg-red-100 text-red-700'
-                    : 'bg-tan-100 text-tan-600';
+                const statusCls = inq.status === 'Confirmed' ? 'bg-forest-100 text-forest-800' : inq.status === 'Rejected' ? 'bg-red-100 text-red-700' : 'bg-tan-100 text-tan-600';
                 return `
                   <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div class="space-y-1">
@@ -2308,11 +2394,7 @@
           ? '<div class="p-8 text-center text-xs text-forest-700">No host access requests yet.</div>'
           : `<div class="divide-y divide-sage-100">
               ${reqs.map(req => {
-                const statusCls = req.status === 'Approved'
-                  ? 'bg-forest-100 text-forest-800'
-                  : req.status === 'Rejected'
-                    ? 'bg-red-100 text-red-700'
-                    : 'bg-tan-100 text-tan-600';
+                const statusCls = req.status === 'Approved' ? 'bg-forest-100 text-forest-800' : req.status === 'Rejected' ? 'bg-red-100 text-red-700' : 'bg-tan-100 text-tan-600';
                 return `
                   <div class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div class="space-y-1">
@@ -2351,24 +2433,37 @@
       }
     }
 
-    function adjustSlots(campId, delta) {
+    async function adjustSlots(campId, delta) {
       const c = state.campgrounds.find(x => x.id === campId);
-      if (!c) {
-        return;
+      if (!c) return;
+      const newSlots = Math.max(0, Math.min(c.totalSlots, c.availableSlots + delta));
+      if (db && dbConnected) {
+        const { error } = await db.from('campgrounds').update({ available_slots: newSlots }).eq('id', campId);
+        if (error) {
+          showToast('Supabase update failed: ' + error.message, 'error');
+          return;
+        }
       }
-      c.availableSlots = Math.max(0, Math.min(c.totalSlots, c.availableSlots + delta));
+      c.availableSlots = newSlots;
       saveState();
       renderAdmin();
     }
 
-    function confirmInquiry(inqId) {
+    async function confirmInquiry(inqId) {
       const inq = state.inquiries.find(i => i.id === inqId);
-      if (!inq) {
-        return;
-      }
+      if (!inq) return;
       const c = state.campgrounds.find(x => x.id === inq.campId);
       if (c && c.availableSlots >= inq.guests) {
-        c.availableSlots -= inq.guests;
+        const newSlots = c.availableSlots - inq.guests;
+        if (db && dbConnected) {
+          const { error: e1 } = await db.from('campgrounds').update({ available_slots: newSlots }).eq('id', c.id);
+          const { error: e2 } = await db.from('inquiries').update({ status: 'Confirmed' }).eq('id', inqId);
+          if (e1 || e2) {
+            showToast('Supabase update failed: ' + (e1?.message || e2?.message), 'error');
+            return;
+          }
+        }
+        c.availableSlots = newSlots;
         inq.status = 'Confirmed';
         saveState();
         renderUserSession();
@@ -2379,10 +2474,15 @@
       }
     }
 
-    function rejectInquiry(inqId) {
+    async function rejectInquiry(inqId) {
       const inq = state.inquiries.find(i => i.id === inqId);
-      if (!inq) {
-        return;
+      if (!inq) return;
+      if (db && dbConnected) {
+        const { error } = await db.from('inquiries').update({ status: 'Rejected' }).eq('id', inqId);
+        if (error) {
+          showToast('Supabase update failed: ' + error.message, 'error');
+          return;
+        }
       }
       inq.status = 'Rejected';
       saveState();
@@ -2413,9 +2513,7 @@
       e.preventDefault();
       const input = document.getElementById('ai-chat-input');
       const qRaw = input.value.trim();
-      if (!qRaw) {
-        return;
-      }
+      if (!qRaw) return;
       input.value = '';
       appendChat(qRaw, true);
 
@@ -2473,6 +2571,7 @@
     window.addEventListener('DOMContentLoaded', () => {
       renderUserSession();
       navigateTo('home');
+      syncFromSupabase(true);
     });
   </script>
 </body>
