@@ -158,6 +158,10 @@
           <button data-nav="home" onclick="navigateTo('home')" class="nav-link px-3 py-2 rounded-lg text-sm font-medium hover:bg-forest-700 transition-colors whitespace-nowrap">Home</button>
           <button data-nav="explore" onclick="navigateTo('explore')" class="nav-link px-3 py-2 rounded-lg text-sm font-medium hover:bg-forest-700 transition-colors whitespace-nowrap">Explore</button>
           <button id="nav-host-req-btn" onclick="openHostRequestModal()" class="hidden px-3 py-2 rounded-lg text-sm font-medium text-tan-400 hover:bg-forest-700 transition-colors whitespace-nowrap">List Your Site</button>
+          <button id="nav-my-req-btn" onclick="openMyRequestsModal()" class="hidden px-3 py-2 rounded-lg text-sm font-medium hover:bg-forest-700 transition-colors items-center gap-1.5 whitespace-nowrap">
+            My Requests
+            <span id="nav-my-req-badge" class="hidden px-1.5 py-0.5 text-[10px] font-bold bg-sage-400 text-forest-900 rounded-full">0</span>
+          </button>
           <button id="nav-add-btn" data-nav="add" onclick="openAddCampground()" class="nav-link hidden px-3 py-2 rounded-lg text-sm font-medium hover:bg-forest-700 transition-colors whitespace-nowrap">+ Add Campground</button>
           <button id="nav-admin-btn" data-nav="admin" onclick="navigateTo('admin')" class="nav-link hidden px-3 py-2 rounded-lg text-sm font-medium hover:bg-forest-700 transition-colors items-center gap-1.5 whitespace-nowrap">
             Admin Dashboard
@@ -182,6 +186,7 @@
       <button onclick="navigateTo('home'); toggleMobileMenu();" class="block w-full text-left px-3 py-2 rounded-lg text-sm font-medium hover:bg-forest-700">Home</button>
       <button onclick="navigateTo('explore'); toggleMobileMenu();" class="block w-full text-left px-3 py-2 rounded-lg text-sm font-medium hover:bg-forest-700">Explore</button>
       <button id="mobile-host-req-btn" onclick="openHostRequestModal(); toggleMobileMenu();" class="hidden w-full text-left px-3 py-2 rounded-lg text-sm font-medium text-tan-400 hover:bg-forest-700">List Your Site</button>
+      <button id="mobile-my-req-btn" onclick="openMyRequestsModal(); toggleMobileMenu();" class="hidden w-full text-left px-3 py-2 rounded-lg text-sm font-medium hover:bg-forest-700">My Requests</button>
       <button id="mobile-add-btn" onclick="openAddCampground(); toggleMobileMenu();" class="hidden w-full text-left px-3 py-2 rounded-lg text-sm font-medium hover:bg-forest-700">+ Add Campground</button>
       <button id="mobile-admin-btn" onclick="navigateTo('admin'); toggleMobileMenu();" class="hidden w-full text-left px-3 py-2 rounded-lg text-sm font-medium hover:bg-forest-700">Admin Dashboard</button>
       <div id="mobile-user-session" class="pt-2 border-t border-forest-700 mt-2"></div>
@@ -621,6 +626,20 @@
     </div>
   </div>
 
+  <!-- ==================== MODAL: MY REQUESTS & BOOKINGS STATUS ==================== -->
+  <div id="my-requests-modal" class="fixed inset-0 z-[2050] hidden bg-forest-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden border border-sage-200">
+      <div class="bg-forest-800 px-6 py-4 text-cream flex items-center justify-between">
+        <div>
+          <h3 class="font-bold text-base">My Requests &amp; Bookings</h3>
+          <p class="text-[11px] text-sage-200">Live status of your host access requests and slot inquiries</p>
+        </div>
+        <button onclick="closeMyRequestsModal()" class="text-sage-200 hover:text-white text-xl leading-none">&times;</button>
+      </div>
+      <div id="my-requests-body" class="p-5 space-y-4 max-h-[70vh] overflow-y-auto text-xs"></div>
+    </div>
+  </div>
+
   <!-- ==================== FLOATING AI CHAT ASSISTANT ==================== -->
   <div class="fixed bottom-5 right-5 z-[1500] flex flex-col items-end">
     <div id="ai-chat-panel" class="hidden mb-3 w-[340px] sm:w-[370px] bg-white rounded-2xl shadow-2xl border border-sage-200 overflow-hidden flex flex-col" style="height: 440px;">
@@ -992,6 +1011,18 @@
       return Boolean(u && (u.isAdmin || u.isHost));
     }
 
+    function getUserRequestsSummary(user) {
+      if (!user) {
+        return { hostReqs: [], inqs: [], updatesCount: 0 };
+      }
+      const hostReqs = (state.hostRequests || []).filter(r => r.userId === user.id);
+      const inqs = (state.inquiries || []).filter(i => (i.email || '').toLowerCase() === (user.email || '').toLowerCase());
+      const updatesCount =
+        hostReqs.filter(r => r.status === 'Approved' || r.status === 'Rejected').length +
+        inqs.filter(i => i.status === 'Confirmed' || i.status === 'Rejected').length;
+      return { hostReqs, inqs, updatesCount };
+    }
+
     function getAverageRating(campId) {
       const list = state.reviews.filter(r => r.campId === campId);
       if (!list.length) {
@@ -1026,7 +1057,7 @@
       el.className = `pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-xs font-semibold flex items-center justify-between gap-3 ${cls}`;
       el.innerHTML = `<span>${escapeHtml(msg)}</span><button onclick="this.parentElement.remove()" class="opacity-80 hover:opacity-100 text-sm">&times;</button>`;
       container.appendChild(el);
-      setTimeout(() => el.remove(), 4000);
+      setTimeout(() => el.remove(), 4500);
     }
 
     /* =====================================================================
@@ -1037,12 +1068,16 @@
       const adminFlag = Boolean(user && user.isAdmin);
       const canAddFlag = canAddCampground();
       const showHostReqBtn = Boolean(user && !user.isAdmin && !user.isHost);
+      const showMyReqBtn = Boolean(user && !user.isAdmin);
       const area = document.getElementById('user-session-area');
       const mobileArea = document.getElementById('mobile-user-session');
       const navAdd = document.getElementById('nav-add-btn');
       const mobileAdd = document.getElementById('mobile-add-btn');
       const navHostReq = document.getElementById('nav-host-req-btn');
       const mobileHostReq = document.getElementById('mobile-host-req-btn');
+      const navMyReq = document.getElementById('nav-my-req-btn');
+      const mobileMyReq = document.getElementById('mobile-my-req-btn');
+      const myReqBadge = document.getElementById('nav-my-req-badge');
       const navAdmin = document.getElementById('nav-admin-btn');
       const mobileAdmin = document.getElementById('mobile-admin-btn');
       const homeAddBtn = document.getElementById('home-add-camp-btn');
@@ -1059,6 +1094,22 @@
       }
       if (mobileHostReq) {
         mobileHostReq.classList.toggle('hidden', !showHostReqBtn);
+      }
+      if (navMyReq) {
+        navMyReq.classList.toggle('hidden', !showMyReqBtn);
+        navMyReq.classList.toggle('inline-flex', showMyReqBtn);
+      }
+      if (mobileMyReq) {
+        mobileMyReq.classList.toggle('hidden', !showMyReqBtn);
+      }
+      if (myReqBadge && showMyReqBtn) {
+        const { updatesCount } = getUserRequestsSummary(user);
+        if (updatesCount > 0) {
+          myReqBadge.textContent = updatesCount;
+          myReqBadge.classList.remove('hidden');
+        } else {
+          myReqBadge.classList.add('hidden');
+        }
       }
       navAdmin.classList.toggle('hidden', !adminFlag);
       navAdmin.classList.toggle('inline-flex', adminFlag);
@@ -1142,6 +1193,12 @@
       showToast(user && user.isAdmin
         ? `Signed in as Admin ${user.username}!`
         : `Signed in as ${user ? user.username : 'User'}!`);
+      if (user && !user.isAdmin) {
+        const { updatesCount } = getUserRequestsSummary(user);
+        if (updatesCount > 0) {
+          showToast(`You have ${updatesCount} updated request(s)! Click "My Requests" to view.`, 'warning');
+        }
+      }
       refreshCurrentView();
     }
 
@@ -1447,7 +1504,7 @@
     }
 
     /* =====================================================================
-       ADD / EDIT CAMPGROUND (ADMIN-ONLY CREATE) & GEOCODING
+       ADD / EDIT CAMPGROUND (HOST & ADMIN) & GEOCODING
        ===================================================================== */
     function renderFormAmenityCheckboxes(selectedList = []) {
       const grid = document.getElementById('form-amenity-grid');
@@ -1658,7 +1715,7 @@
     }
 
     /* =====================================================================
-       HOST ACCESS REQUESTS (CAMPER -> VERIFIED HOST)
+       HOST ACCESS REQUESTS (CAMPER -> VERIFIED HOST) & MY REQUESTS MODAL
        ===================================================================== */
     function openHostRequestModal() {
       const user = getCurrentUser();
@@ -1674,6 +1731,7 @@
       const existingPending = (state.hostRequests || []).some(r => r.userId === user.id && r.status === 'Pending');
       if (existingPending) {
         showToast('Your host request is already pending approval from Admin Ashutosh kumar.', 'warning');
+        openMyRequestsModal();
         return;
       }
       document.getElementById('host-request-modal').classList.remove('hidden');
@@ -1681,6 +1739,63 @@
 
     function closeHostRequestModal() {
       document.getElementById('host-request-modal').classList.add('hidden');
+    }
+
+    function openMyRequestsModal() {
+      const user = getCurrentUser();
+      if (!user) {
+        openAccountModal();
+        return;
+      }
+      const { hostReqs, inqs } = getUserRequestsSummary(user);
+      const badgeCls = status => (status === 'Approved' || status === 'Confirmed')
+        ? 'bg-forest-100 text-forest-800 border border-sage-200'
+        : status === 'Rejected'
+          ? 'bg-red-100 text-red-700 border border-red-200'
+          : 'bg-tan-100 text-tan-600 border border-tan-400/50';
+
+      const body = document.getElementById('my-requests-body');
+      body.innerHTML = `
+        <div>
+          <h4 class="font-bold text-forest-900 mb-2">Host Access Requests</h4>
+          ${hostReqs.length
+            ? hostReqs.map(r => `
+                <div class="p-3 rounded-xl border border-sage-200 bg-cream mb-2 flex items-start justify-between gap-3">
+                  <div>
+                    <div class="font-bold text-forest-900">${escapeHtml(r.siteName)}</div>
+                    <div class="text-[11px] text-forest-700">${escapeHtml(r.location)} &bull; ${escapeHtml(r.phone)}</div>
+                    ${r.status === 'Approved' ? '<div class="text-[11px] font-semibold text-forest-800 mt-1">Approved! You can now use "+ Add Campground" in the navbar.</div>' : ''}
+                  </div>
+                  <span class="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 ${badgeCls(r.status)}">${escapeHtml(r.status)}</span>
+                </div>
+              `).join('')
+            : '<p class="text-forest-700/70">No host access requests submitted yet.</p>'}
+        </div>
+
+        <div class="pt-3 border-t border-sage-100">
+          <h4 class="font-bold text-forest-900 mb-2">Slot Inquiries</h4>
+          ${inqs.length
+            ? inqs.map(inq => {
+                const c = state.campgrounds.find(x => x.id === inq.campId);
+                return `
+                  <div class="p-3 rounded-xl border border-sage-200 bg-cream mb-2 flex items-start justify-between gap-3">
+                    <div>
+                      <div class="font-bold text-forest-900">${escapeHtml(c ? c.title : 'Campground')}</div>
+                      <div class="text-[11px] text-forest-700">${escapeHtml(inq.checkIn)} to ${escapeHtml(inq.checkOut)} &bull; ${escapeHtml(inq.guests)} guest(s)</div>
+                      <div class="text-[11px] text-forest-800/80 mt-0.5">${escapeHtml(inq.message)}</div>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 ${badgeCls(inq.status)}">${escapeHtml(inq.status)}</span>
+                  </div>
+                `;
+              }).join('')
+            : '<p class="text-forest-700/70">No slot inquiries sent yet.</p>'}
+        </div>
+      `;
+      document.getElementById('my-requests-modal').classList.remove('hidden');
+    }
+
+    function closeMyRequestsModal() {
+      document.getElementById('my-requests-modal').classList.add('hidden');
     }
 
     function handleHostRequestSubmit(e) {
@@ -1827,7 +1942,7 @@
       saveState();
       closeInquiryModal();
       renderUserSession();
-      showToast(`Inquiry sent to ${c.hostName} for ${guests} guest(s)!`);
+      showToast(`Inquiry sent to ${c.hostName} for ${guests} guest(s)! Track it in "My Requests".`);
     }
 
     function handleReviewSubmit(e, campId) {
