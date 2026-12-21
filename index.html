@@ -94,7 +94,7 @@
       to { opacity: 1; transform: translateY(0); }
     }
 
-    /* Fallback stylesheet when Tailwind CDN is blocked */
+    /* Permanent fallback stylesheet when Tailwind CDN is blocked or slow */
     html.tw-fallback .hidden { display: none !important; }
     html.tw-fallback .min-h-screen { min-height: 100vh; }
     html.tw-fallback .flex { display: flex; }
@@ -102,6 +102,8 @@
     html.tw-fallback .flex-col { flex-direction: column; }
     html.tw-fallback .flex-1 { flex: 1 1 0%; }
     html.tw-fallback .flex-wrap { flex-wrap: wrap; }
+    html.tw-fallback .shrink-0 { flex-shrink: 0; }
+    html.tw-fallback .whitespace-nowrap { white-space: nowrap; }
     html.tw-fallback .items-center { align-items: center; }
     html.tw-fallback .items-start { align-items: flex-start; }
     html.tw-fallback .items-end { align-items: flex-end; }
@@ -109,19 +111,25 @@
     html.tw-fallback .justify-center { justify-content: center; }
     html.tw-fallback .justify-end { justify-content: flex-end; }
     html.tw-fallback .gap-1 { gap: 0.25rem; }
+    html.tw-fallback .gap-1\.5 { gap: 0.375rem; }
     html.tw-fallback .gap-2 { gap: 0.5rem; }
+    html.tw-fallback .gap-2\.5 { gap: 0.625rem; }
     html.tw-fallback .gap-3 { gap: 0.75rem; }
     html.tw-fallback .gap-4 { gap: 1rem; }
     html.tw-fallback .gap-6 { gap: 1.5rem; }
     html.tw-fallback .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
     html.tw-fallback .space-y-2 > * + * { margin-top: 0.5rem; }
+    html.tw-fallback .space-y-2\.5 > * + * { margin-top: 0.625rem; }
     html.tw-fallback .space-y-3 > * + * { margin-top: 0.75rem; }
     html.tw-fallback .space-y-4 > * + * { margin-top: 1rem; }
     html.tw-fallback .space-y-5 > * + * { margin-top: 1.25rem; }
     html.tw-fallback .space-y-6 > * + * { margin-top: 1.5rem; }
-    html.tw-fallback .max-w-7xl, html.tw-fallback .max-w-5xl, html.tw-fallback .max-w-2xl, html.tw-fallback .max-w-lg, html.tw-fallback .max-w-md, html.tw-fallback .max-w-sm {
-      max-width: 1280px; margin-left: auto; margin-right: auto;
-    }
+    html.tw-fallback .max-w-7xl { max-width: 1280px; margin-left: auto; margin-right: auto; }
+    html.tw-fallback .max-w-5xl { max-width: 1024px; margin-left: auto; margin-right: auto; }
+    html.tw-fallback .max-w-2xl { max-width: 672px; margin-left: auto; margin-right: auto; }
+    html.tw-fallback .max-w-lg { max-width: 512px; margin-left: auto; margin-right: auto; }
+    html.tw-fallback .max-w-md { max-width: 448px; margin-left: auto; margin-right: auto; }
+    html.tw-fallback .max-w-sm { max-width: 384px; margin-left: auto; margin-right: auto; }
     html.tw-fallback .px-4, html.tw-fallback .px-6 { padding-left: 1rem; padding-right: 1rem; }
     html.tw-fallback .py-8, html.tw-fallback .py-14 { padding-top: 2rem; padding-bottom: 2rem; }
     html.tw-fallback .py-20 { padding-top: 3.5rem; padding-bottom: 3.5rem; }
@@ -132,6 +140,7 @@
     html.tw-fallback .bottom-5 { bottom: 1.25rem; }
     html.tw-fallback .right-5 { right: 1.25rem; }
     html.tw-fallback .relative { position: relative; }
+    html.tw-fallback .overflow-hidden { overflow: hidden; }
     html.tw-fallback .bg-forest-900, html.tw-fallback .bg-forest-800 { background-color: #1b4332; color: #f8f9f7; }
     html.tw-fallback .bg-forest-700 { background-color: #2d5a43; color: #f8f9f7; }
     html.tw-fallback .bg-tan-500 { background-color: #c4905c; color: #122c21; }
@@ -140,7 +149,7 @@
     html.tw-fallback .text-cream { color: #f8f9f7; }
     html.tw-fallback .text-tan-400, html.tw-fallback .text-tan-600 { color: #d5a97c; }
     html.tw-fallback .text-sage-200, html.tw-fallback .text-sage-100 { color: #c7d9d0; }
-    html.tw-fallback .rounded-xl, html.tw-fallback .rounded-2xl { border-radius: 14px; }
+    html.tw-fallback .rounded-lg, html.tw-fallback .rounded-xl, html.tw-fallback .rounded-2xl { border-radius: 12px; }
     html.tw-fallback .rounded-full { border-radius: 9999px; }
     html.tw-fallback .border { border: 1px solid #c7d9d0; }
     html.tw-fallback .shadow, html.tw-fallback .shadow-sm, html.tw-fallback .shadow-lg, html.tw-fallback .shadow-xl, html.tw-fallback .shadow-2xl {
@@ -150,6 +159,7 @@
     html.tw-fallback .w-5, html.tw-fallback .h-5 { width: 20px; height: 20px; }
     html.tw-fallback .w-6, html.tw-fallback .h-6 { width: 24px; height: 24px; }
     html.tw-fallback .w-9, html.tw-fallback .h-9 { width: 36px; height: 36px; }
+    html.tw-fallback .h-16 { height: 64px; }
     html.tw-fallback .h-48 { height: 192px; }
     html.tw-fallback .h-64 { height: 256px; }
     html.tw-fallback .h-72, html.tw-fallback .h-96 { height: 320px; }
@@ -163,13 +173,35 @@
     html.tw-fallback button, html.tw-fallback input, html.tw-fallback select, html.tw-fallback textarea {
       font-family: inherit;
     }
-    html.tw-fallback button { cursor: pointer; }
+    html.tw-fallback button { cursor: pointer; background: transparent; border: 0; color: inherit; }
     html.tw-fallback input, html.tw-fallback select, html.tw-fallback textarea {
-      padding: 0.55rem 0.75rem; border-radius: 10px; border: 1px solid #c7d9d0;
+      padding: 0.65rem 0.85rem; border-radius: 10px; border: 1px solid #c7d9d0;
     }
+    html.tw-fallback header > div > div {
+      display: flex; flex-direction: row; align-items: center;
+      justify-content: space-between; flex-wrap: nowrap; gap: 1rem; min-height: 64px;
+    }
+    html.tw-fallback header nav {
+      display: flex; flex-direction: row; align-items: center;
+      flex-wrap: nowrap; gap: 0.5rem;
+    }
+    html.tw-fallback #user-session-area {
+      display: flex; flex-direction: row; align-items: center;
+      flex-wrap: nowrap; gap: 0.65rem;
+    }
+    html.tw-fallback #view-home form {
+      display: flex; flex-direction: row; align-items: center;
+      justify-content: center; gap: 0.75rem;
+    }
+    html.tw-fallback #view-home form > div { flex: 1 1 auto; min-width: 0; }
+    html.tw-fallback #view-home form button { padding: 0.85rem 1.5rem; border-radius: 12px; }
     @media (min-width: 768px) {
       html.tw-fallback .md\:flex { display: flex; }
       html.tw-fallback .md\:hidden { display: none !important; }
+    }
+    @media (max-width: 767px) {
+      html.tw-fallback header nav, html.tw-fallback #user-session-area { display: none !important; }
+      html.tw-fallback #view-home form { flex-direction: column; }
     }
   </style>
   <script>
@@ -184,6 +216,11 @@
         if (window.__twFailed || !window.tailwind || !hiddenWorks) {
           document.documentElement.classList.add('tw-fallback');
         }
+      }
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', () => setTimeout(verify, 80));
+      } else {
+        setTimeout(verify, 80);
       }
       window.addEventListener('load', () => setTimeout(verify, 150));
     })();
